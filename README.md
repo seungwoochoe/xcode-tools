@@ -59,4 +59,12 @@ project's platform components, automatic login without a screen lock, and
 sleep disabled. Authorize UI automation once with
 `sudo automationmodetool enable-automationmode-without-authentication`.
 
+On the host, a sandboxed app (or its UI-test runner) launched with a different
+signer than the one that created its `~/Library/Containers/<bundle id>` hangs on a
+container-ownership dialog until someone answers it on that screen, and XCTest
+reports that the app "does not have a process ID". Find these with
+`/usr/bin/log show --predicate 'process == "secinitd" AND eventMessage CONTAINS "ACL"'`.
+Mac Catalyst UI-test taps did not arrive on an M1 MacBook Air host (the virtual
+touchscreen is refused), so switch scenes with launch arguments or notifications instead.
+
 [MIT license](LICENSE).
