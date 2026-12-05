@@ -40,6 +40,7 @@ run_test_contains "pushes an ignored directory whole" "$REMOTE_CALLS" "rsync -a 
 run_test_contains "runs the quoted command in the desktop session" "$REMOTE_CALLS" \
     "ssh air cd $MIRROR && bash /remote/.xcode-remote/tools/lib/run-in-desktop-session.sh make two\\ words"
 run_test_contains "copies outputs back after a failure" "$REMOTE_CALLS" "rsync -a --delete air:$MIRROR/Shots/ Shots/"
+run_test_contains "deletes the host's copy of the outputs" "$REMOTE_CALLS" "ssh air rm -rf $MIRROR/Shots"
 
 run_remote 0 ../../tools/xcode-test Demo --host air -destination 'platform=macOS' \
     --result-path "$REMOTE_TMP/Demo.xcresult" -- -only-testing:DemoUITests

@@ -53,6 +53,8 @@ git-ignored files, so local edits need no commit and the host's own checkouts
 stay untouched. The command runs in the host's logged-in desktop session, where
 the screen and the login keychain are available; a plain SSH session cannot
 sign code (`errSecInternalComponent`). Closing the connection stops the command.
+What it copies back, the result bundle or each `--pull` directory, is deleted
+from the host.
 
 The host needs Remote Login with your SSH key, the same Xcode with the
 project's platform components, automatic login without a screen lock, and

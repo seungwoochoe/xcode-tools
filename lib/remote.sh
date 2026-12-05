@@ -47,14 +47,16 @@ remote_push() {
             "$local_dir/" "$host:$(printf '%q' "$remote_dir")/"
 }
 
-# Replace a local directory with a directory from the host. Returns 1 without
-# touching the local one when the remote directory does not exist.
+# Replace a local directory with a directory from the host, then delete the
+# host's copy. Returns 1 without touching the local one when the remote
+# directory does not exist.
 # Usage: remote_fetch <host> <remote dir> <local dir>
 remote_fetch() {
     local host="$1" remote_dir="$2" local_dir="$3"
     ssh "$host" "test -d $(printf '%q' "$remote_dir")" || return 1
     mkdir -p "$local_dir" &&
-        rsync -a --delete "$host:$(printf '%q' "$remote_dir")/" "$local_dir/"
+        rsync -a --delete "$host:$(printf '%q' "$remote_dir")/" "$local_dir/" &&
+        ssh "$host" "rm -rf $(printf '%q' "$remote_dir")"
 }
 
 # Run a command in a directory on the host, inside the logged-in desktop
