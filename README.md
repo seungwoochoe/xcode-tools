@@ -29,10 +29,8 @@ xcode-remote air --pull Screenshots -- ./capture.sh
 Without `-destination`, `xcodebuild` picks the destination; pass one for
 simulator runs.
 
-Both commands accept `-h`/`--help`, `-destination DEST`, and extra `xcodebuild`
-flags after `--`. Only `xcode-test` accepts `--result-path PATH`; its default is
-`$TMPDIR/<scheme>Test.xcresult` (or `/tmp` when `TMPDIR` is unset). The existing
-result bundle at that path is replaced on each run.
+Each command's `--help` lists its options. `xcode-test` replaces the result
+bundle at its path (default `$TMPDIR/<scheme>Test.xcresult`) on each run.
 
 Successful test runs print aggregate test counts, deduplicated build/runtime
 warnings, and the result-bundle path. Counts follow `xcresulttool`'s test summary;
@@ -46,17 +44,15 @@ collection failure.
 
 macOS UI tests take over the screen. `xcode-test --host HOST` runs the same
 command on another Mac over SSH and copies the result bundle back;
-`xcode-remote HOST [--with DIR] [--push DIR] [--pull DIR] -- COMMAND` does the
-same for any command, such as a screenshot capture script.
+`xcode-remote HOST -- COMMAND` does the same for any command, such as a
+screenshot capture script.
 
 Each run mirrors the current directory (and each `--with` directory) to
 `~/.xcode-remote/<path below your home>` on the host, without `.git` and
 git-ignored files, so local edits need no commit and the host's own checkouts
-stay untouched. `--push` also sends a git-ignored directory, and `--pull` copies
-a directory back after the command. The command runs in the host's logged-in
-desktop session, where the screen and the login keychain are available; a plain
-SSH session cannot sign code (`errSecInternalComponent`). Closing the
-connection stops the command.
+stay untouched. The command runs in the host's logged-in desktop session, where
+the screen and the login keychain are available; a plain SSH session cannot
+sign code (`errSecInternalComponent`). Closing the connection stops the command.
 
 The host needs Remote Login with your SSH key, the same Xcode with the
 project's platform components, automatic login without a screen lock, and
