@@ -61,6 +61,7 @@ show_hidden_apps() { [[ -z "$hidden" ]] || osascript -l JavaScript "$apps" show 
 trap 'show_hidden_apps; exit 143' TERM
 HIDE
     printf '%q ' "$@"
+    # shellcheck disable=SC2016  # Expanded by the generated script.
     printf '\nstatus=$?\nshow_hidden_apps\necho $status > %q\nmv %q %q\n' "$STATUS.partial" "$STATUS.partial" "$STATUS"
 } > "$JOB_DIR/run"
 
@@ -84,7 +85,7 @@ cleanup() {
     trap - EXIT INT TERM HUP PIPE
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null
     rm -rf "$JOB_DIR"
-    [[ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != $$ ]] || rm -rf "$LOCK_DIR"
+    [[ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != "$$" ]] || rm -rf "$LOCK_DIR"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP PIPE
