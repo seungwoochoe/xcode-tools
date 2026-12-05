@@ -56,6 +56,12 @@ sign code (`errSecInternalComponent`). Closing the connection stops the command.
 What it copies back, the result bundle or each `--pull` directory, is deleted
 from the host.
 
+One command runs in a host's desktop session at a time; another prints that it
+is waiting and starts when the first ends. The command starts with every app
+but Finder hidden, so no other window shows over or behind the ones it tests
+or captures, and those apps are shown again when it ends. AppKit hides them,
+so no permission prompt appears.
+
 The host needs Remote Login with your SSH key, the same Xcode with the
 project's platform components, automatic login without a screen lock, and
 sleep disabled. Authorize UI automation once with

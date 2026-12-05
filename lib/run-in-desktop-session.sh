@@ -7,6 +7,11 @@
 # keychain is locked (code signing fails with errSecInternalComponent) and UI
 # tests have no screen. A launchd job in the user's gui domain has both.
 #
+# UI tests and screenshot captures take over the screen, so one command runs
+# at a time and the others wait. The command starts with every app but Finder
+# hidden, so nothing else shows over or behind its windows, and those apps are
+# shown again when it ends.
+#
 # Usage: run-in-desktop-session.sh <command> [args...]
 
 set -uo pipefail
@@ -15,21 +20,48 @@ set -uo pipefail
 
 DOMAIN="gui/$(id -u)"
 LABEL="xcode-remote.$$"
-JOB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/xcode-remote.XXXXXX") || exit 1
-OUTPUT="$JOB_DIR/output"
-STATUS="$JOB_DIR/status"
 
 if ! launchctl print "$DOMAIN" &>/dev/null; then
     echo "No desktop session: log in to this Mac's desktop as $(id -un) first" >&2
     exit 1
 fi
 
+# A lock directory, not lockf: lockf would sit between this script and SSH and
+# hide a closed connection from the check below.
+LOCK_DIR="${TMPDIR:-/tmp}/xcode-remote.desktop.lock"
+waiting=""
+until mkdir "$LOCK_DIR" 2>/dev/null; do
+    holder=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
+        rm -rf "$LOCK_DIR"
+        continue
+    fi
+    if [[ -z "$waiting" ]]; then
+        echo "Waiting for another command in $(scutil --get ComputerName 2>/dev/null || hostname -s)'s desktop session to finish..."
+        waiting=1
+    fi
+    [[ "$(ps -o ppid= -p $$ | tr -d ' ')" != 1 ]] || exit 129
+    sleep 2
+done
+echo $$ > "$LOCK_DIR/pid"
+
+JOB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/xcode-remote.XXXXXX") || exit 1
+OUTPUT="$JOB_DIR/output"
+STATUS="$JOB_DIR/status"
+
 {
     echo '#!/bin/bash'
     printf 'cd %q || exit 1\n' "$PWD"
     printf 'export LANG=%q\n' "${LANG:-en_US.UTF-8}"
+    # AppKit hides and shows apps only from the desktop session.
+    printf 'apps=%q\n' "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/desktop-apps.js"
+    cat <<'HIDE'
+hidden=$(osascript -l JavaScript "$apps" hide 2>&1) || { echo "Could not hide other apps: $hidden"; hidden=""; }
+show_hidden_apps() { [[ -z "$hidden" ]] || osascript -l JavaScript "$apps" show $hidden >/dev/null 2>&1; }
+trap 'show_hidden_apps; exit 143' TERM
+HIDE
     printf '%q ' "$@"
-    printf '\necho $? > %q\nmv %q %q\n' "$STATUS.partial" "$STATUS.partial" "$STATUS"
+    printf '\nstatus=$?\nshow_hidden_apps\necho $status > %q\nmv %q %q\n' "$STATUS.partial" "$STATUS.partial" "$STATUS"
 } > "$JOB_DIR/run"
 
 cat > "$JOB_DIR/job.plist" <<EOF
@@ -52,6 +84,7 @@ cleanup() {
     trap - EXIT INT TERM HUP PIPE
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null
     rm -rf "$JOB_DIR"
+    [[ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != $$ ]] || rm -rf "$LOCK_DIR"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP PIPE
