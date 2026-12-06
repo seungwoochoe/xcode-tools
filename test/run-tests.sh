@@ -111,6 +111,9 @@ source "$SCRIPT_DIR/test-remote.sh"
 # shellcheck source=test/test-reporting.sh
 source "$SCRIPT_DIR/test-reporting.sh"
 
+# shellcheck source=test/test-screen.sh
+source "$SCRIPT_DIR/test-screen.sh"
+
 # Summary
 echo ""
 echo "========================================"

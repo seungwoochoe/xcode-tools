@@ -21,6 +21,9 @@ Options:
   --result-path PATH  Path for .xcresult bundle (default: \$TMPDIR/<scheme>Test.xcresult)
   --host HOST         Run on another Mac over SSH (see xcode-remote --help)
 
+macOS UI tests take over the screen, so a run that includes them stops unless
+it has --host. XCODE_TEST_ON_THIS_SCREEN=1 runs them on this Mac.
+
 Examples:
   xcode-test MyMacApp
   xcode-test MyApp -destination "platform=iOS Simulator,name=iPhone 18 Pro"
@@ -70,6 +73,13 @@ if [[ -n "$HOST" ]]; then
     rm -rf "$RESULT_PATH"
     remote_fetch "$HOST" "$REMOTE_RESULT" "$RESULT_PATH" && echo "Copied to: $RESULT_PATH"
     exit "$STATUS"
+fi
+
+SCREEN_TESTS=$(screen_ui_test_targets "$SCHEME" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} | paste -sd, - | sed 's/,/, /g')
+if [[ -n "$SCREEN_TESTS" ]]; then
+    echo "✗ Not run: $SCREEN_TESTS would take over this Mac's screen." >&2
+    echo "Run them on another Mac with --host HOST, on a simulator with -destination, or leave them out with -- -skip-testing:<target>." >&2
+    exit 1
 fi
 
 run_xcodebuild test -scheme "$SCHEME" ${DEST_ARGS[@]+"${DEST_ARGS[@]}"} \

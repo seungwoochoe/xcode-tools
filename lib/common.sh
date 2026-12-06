@@ -120,3 +120,69 @@ show_fallback_errors() {
         echo "$output" | tail -20
     fi
 }
+
+# Print the UI-test targets that a run of this scheme would put on this Mac's
+# screen, one per line: nothing for a simulator destination, inside a
+# --host run, or when XCODE_TEST_ON_THIS_SCREEN=1 allows it. A scheme or test
+# plan that cannot be read counts as running none.
+# Usage: screen_ui_test_targets <scheme> [extra xcodebuild args...]
+screen_ui_test_targets() {
+    local scheme="$1"
+    shift
+    [[ -z "${XCODE_REMOTE_DESKTOP_SESSION:-}" && "${XCODE_TEST_ON_THIS_SCREEN:-}" != 1 ]] || return 0
+    [[ -z "${DEST_ARGS[1]:-}" || "${DEST_ARGS[1]}" == *platform=macOS* ]] || return 0
+
+    local ui_targets
+    ui_targets=$(find . -maxdepth 3 -name project.pbxproj -path '*.xcodeproj/*' -exec awk '
+        /isa = PBXNativeTarget;/ { name = "" }
+        /^\t\t\tname = / { name = $0; sub(/^\t\t\tname = /, "", name); sub(/;$/, "", name); gsub(/"/, "", name) }
+        /productType = "com.apple.product-type.bundle.ui-testing";/ { print name }' {} + | sort -u)
+    [[ -n "$ui_targets" ]] || return 0
+
+    local argument selected="" skipped="" plan_name="" expect_plan=""
+    for argument in "$@"; do
+        if [[ -n "$expect_plan" ]]; then
+            plan_name="$argument"
+            expect_plan=""
+            continue
+        fi
+        case "$argument" in
+            -only-testing:*) argument="${argument#-only-testing:}"; selected+="${argument%%/*}"$'\n' ;;
+            -skip-testing:*/*) ;;
+            -skip-testing:*) skipped+="${argument#-skip-testing:}"$'\n' ;;
+            -testPlan) expect_plan=1 ;;
+        esac
+    done
+
+    if [[ -z "$selected" ]]; then
+        local scheme_file plan_file=""
+        scheme_file=$(find . -maxdepth 5 -name "$scheme.xcscheme" -path '*xcschemes/*' | head -1)
+        [[ -n "$scheme_file" ]] || return 0
+        if [[ -z "$plan_name" ]]; then
+            plan_name=$(awk '
+                /<TestPlanReference/ { reference = "" }
+                /reference = "container:/ { reference = $0; sub(/.*container:/, "", reference); sub(/".*/, "", reference) }
+                /default = "YES"/ && reference != "" { print reference; exit }' "$scheme_file")
+            plan_name="${plan_name%.xctestplan}"
+        fi
+        if [[ -n "$plan_name" ]]; then
+            plan_file=$(find . -maxdepth 4 -path "*/${plan_name}.xctestplan" | head -1)
+            [[ -n "$plan_file" ]] || return 0
+            selected=$(jq -r '.testTargets[]? | select(.enabled != false) | .target.name' "$plan_file" 2>/dev/null)
+        else
+            selected=$(awk '
+                /<TestableReference/ { inside = 1; skip = 0 }
+                inside && /skipped = "YES"/ { skip = 1 }
+                inside && /BlueprintName = "/ { name = $0; sub(/.*BlueprintName = "/, "", name); sub(/".*/, "", name); if (!skip) print name }
+                /<\/TestableReference>/ { inside = 0 }' "$scheme_file")
+        fi
+    fi
+
+    local target
+    while IFS= read -r target; do
+        [[ -n "$target" ]] || continue
+        grep -qxF "$target" <<< "$ui_targets" || continue
+        grep -qxF "$target" <<< "$skipped" && continue
+        echo "$target"
+    done <<< "$selected" | sort -u
+}

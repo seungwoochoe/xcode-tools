@@ -42,7 +42,9 @@ collection failure.
 
 ## Running on another Mac
 
-macOS UI tests take over the screen. `xcode-test --host HOST` runs the same
+macOS UI tests take over the screen, so `xcode-test` stops a run that would
+put them on this Mac's; `XCODE_TEST_ON_THIS_SCREEN=1` allows it.
+`xcode-test --host HOST` runs the same
 command on another Mac over SSH and copies the result bundle back;
 `xcode-remote HOST -- COMMAND` does the same for any command, such as a
 screenshot capture script.

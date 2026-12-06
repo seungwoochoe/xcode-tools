@@ -53,6 +53,8 @@ STATUS="$JOB_DIR/status"
     echo '#!/bin/bash'
     printf 'cd %q || exit 1\n' "$PWD"
     printf 'export LANG=%q\n' "${LANG:-en_US.UTF-8}"
+    # xcode-test runs UI tests only where the screen is theirs.
+    echo 'export XCODE_REMOTE_DESKTOP_SESSION=1'
     # AppKit hides and shows apps only from the desktop session.
     printf 'apps=%q\n' "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/desktop-apps.js"
     cat <<'HIDE'
