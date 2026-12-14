@@ -62,12 +62,14 @@ parse_arguments() {
 
 # Run xcodebuild, retrying while a concurrent build holds the build database.
 # Sets XCODEBUILD_OUTPUT. Removes RESULT_PATH (when set) before each attempt.
+# Writes xcodebuild's process ID to XCODEBUILD_PID_FILE, when set.
 # Usage: run_xcodebuild <xcodebuild args...>
 run_xcodebuild() {
     local retries=0 max_retries=5 status
     while true; do
         [[ -n "${RESULT_PATH:-}" ]] && rm -rf "$RESULT_PATH"
-        XCODEBUILD_OUTPUT=$(xcodebuild "$@" 2>&1)
+        # shellcheck disable=SC2016  # The inner shell expands these.
+        XCODEBUILD_OUTPUT=$(sh -c 'echo $$ > "$0"; exec xcodebuild "$@"' "${XCODEBUILD_PID_FILE:-/dev/null}" "$@" 2>&1)
         status=$?
         if [[ $status -eq 0 || $retries -ge $max_retries ||
               "$XCODEBUILD_OUTPUT" != *"database is locked"* ]]; then

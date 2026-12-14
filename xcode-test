@@ -37,6 +37,8 @@ EOF
 source "$SCRIPT_DIR/lib/common.sh"
 # shellcheck source=lib/test-results.sh
 source "$SCRIPT_DIR/lib/test-results.sh"
+# shellcheck source=lib/simulator.sh
+source "$SCRIPT_DIR/lib/simulator.sh"
 
 ACCEPTS_RESULT_PATH=1
 parse_arguments "$@"
@@ -82,13 +84,29 @@ if [[ -n "$SCREEN_TESTS" ]]; then
     exit 1
 fi
 
+SIMULATOR=$(destination_simulator "${DEST_ARGS[1]:-}")
+if [[ -n "$SIMULATOR" ]]; then
+    WATCH_DIR=$(mktemp -d)
+    trap 'rm -rf "$WATCH_DIR"' EXIT
+    XCODEBUILD_PID_FILE="$WATCH_DIR/pid"
+    watch_springboard "${SIMULATOR%% *}" "$XCODEBUILD_PID_FILE" "$WATCH_DIR/springboard-down" > /dev/null 2>&1 &
+    WATCHER=$!
+fi
+
 run_xcodebuild test -scheme "$SCHEME" ${DEST_ARGS[@]+"${DEST_ARGS[@]}"} \
     -resultBundlePath "$RESULT_PATH" \
     ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+[[ -z "$SIMULATOR" ]] || { kill "$WATCHER"; wait "$WATCHER"; } 2>/dev/null
 
 if [[ "$XCODEBUILD_OUTPUT" == *"TEST SUCCEEDED"* ]]; then
     print_test_success "$RESULT_PATH" "$XCODEBUILD_OUTPUT"
     exit 0
+fi
+
+if [[ -n "$SIMULATOR" && -f "$WATCH_DIR/springboard-down" ]]; then
+    echo "✗ Test run stopped: SpringBoard is down on ${SIMULATOR#* } (${SIMULATOR%% *}), so tests that use UIKit hang."
+    echo "Restart that simulator once no other job is using it, then run the tests again."
+    exit 1
 fi
 
 BUILD_ERRORS=$(extract_errors "$XCODEBUILD_OUTPUT")

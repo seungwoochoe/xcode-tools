@@ -29,6 +29,11 @@ xcode-remote air --pull Screenshots -- ./capture.sh
 Without `-destination`, `xcodebuild` picks the destination; pass one for
 simulator runs.
 
+Tests that use UIKit hang while the simulator's SpringBoard is down, so
+`xcode-test` stops a run once SpringBoard on the destination has been crashing
+or suspended for a minute. It watches the simulator `-destination` names, not
+the clones Xcode makes for parallel testing.
+
 Each command's `--help` lists its options. `xcode-test` replaces the result
 bundle at its path (default `$TMPDIR/<scheme>Test.xcresult`) on each run.
 
