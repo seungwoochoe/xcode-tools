@@ -29,49 +29,43 @@ xcode-remote air --pull Screenshots -- ./capture.sh
 Each command's `--help` lists its options. `xcode-test` replaces the result
 bundle at its path (default `$TMPDIR/<scheme>Test.xcresult`) on each run.
 
-Successful test runs print aggregate test counts, deduplicated build/runtime
-warnings, and the result-bundle path. Counts follow `xcresulttool`'s test summary;
-parameterized executions can outnumber the reported tests. Warning output is
-limited to five messages, with long messages shortened; inspect the bundle for
-complete diagnostics. If result metadata cannot be read, the output says so and
-falls back to console warnings. A passing test suite can still report a coverage
-collection failure.
+A successful test run prints its test counts, up to five deduplicated build and
+runtime warnings, long ones shortened, and the path of the result bundle, which
+has the complete diagnostics. Counts follow `xcresulttool`'s test summary;
+parameterized executions can outnumber the reported tests. A passing run can
+still warn that coverage collection failed.
 
 ## iOS simulators
 
 Pass `-destination` with a simulator name or UDID. Concurrent `xcode-test`
-runs under the same macOS account can share that simulator for unit tests.
-If either run includes UI tests, the second run takes a spare. The check
-uses the scheme, test plan, `-only-testing`, and `-skip-testing`. If the
-project has UI tests and the selection is unclear, the run gets exclusive use.
+runs under the same macOS account share that simulator for unit tests. If
+either run includes UI tests, judged from the scheme, test plan,
+`-only-testing`, and `-skip-testing`, or if the project has UI tests and the
+selection is unclear, the second run takes a spare.
 
-Before starting, `xcode-test` checks for live UI runners and active Xcode
-test sessions on the requested device. It treats a direct Xcode session
-as exclusive because its full test selection is unknown. For an incoming
-UI run it also checks for active `xcodebuild` test sessions.
-
-This check uses `simctl` and `lsof`. A test started outside `xcode-test`
-can still overlap if Xcode is building and has yet to open a session for
-the device, or if the test starts after the check.
+A run also takes a spare when it finds a live UI test runner or an Xcode test
+session on the device or, for a UI test run, another `xcodebuild` test session.
+It misses a test outside `xcode-test` that is still building or that starts
+later, so the two can still overlap.
 
 **Numbered spares are disposable.** `xcode-test` erases and boots a shut-down
 device named `Spare <model> <number>` with the same hardware type and runtime,
-prints its name and UDID, and shuts it down on exit. If none is free, the
-second run stops.
+prints its name and UDID, and shuts it down on exit. If none is free, the run
+stops.
 
 Tests that use UIKit hang while the simulator's SpringBoard is down, so
 `xcode-test` stops a run once SpringBoard on the chosen simulator has been
-crashing or suspended for a minute. Xcode's parallel test clones are outside
-the scope of this check.
+crashing or suspended for a minute. This doesn't cover Xcode's parallel test
+clones.
 
 ## Running on another Mac
 
 macOS UI tests take over the screen, so `xcode-test` stops a run that would
 put them on this Mac's; `XCODE_TEST_ON_THIS_SCREEN=1` allows it.
-`xcode-test --host HOST` runs the same
-command on another Mac over SSH and copies the result bundle back;
-`xcode-remote HOST -- COMMAND` does the same for any command, such as a
-screenshot capture script.
+`xcode-test --host HOST` runs the same command on another Mac over SSH and
+copies the result bundle back; `xcode-remote HOST -- COMMAND` runs any command
+there, such as a screenshot capture script, and copies back each `--pull`
+directory.
 
 Each run mirrors the current directory (and each `--with` directory) to
 `~/.xcode-remote/<path below your home>` on the host, without `.git` and
@@ -79,14 +73,12 @@ git-ignored files, so local edits need no commit and the host's own checkouts
 stay untouched. The command runs in the host's logged-in desktop session, where
 the screen and the login keychain are available; a plain SSH session cannot
 sign code (`errSecInternalComponent`). Closing the connection stops the command.
-What it copies back, the result bundle or each `--pull` directory, is deleted
-from the host.
+What it copies back is deleted from the host.
 
 One command runs in a host's desktop session at a time; another prints that it
 is waiting and starts when the first ends. The command starts with every app
 but Finder hidden, so no other window shows over or behind the ones it tests
-or captures, and those apps are shown again when it ends. AppKit hides them,
-so no permission prompt appears.
+or captures, and those apps are shown again when it ends.
 
 The host needs Remote Login with your SSH key, the same Xcode with the
 project's platform components, automatic login without a screen lock, and
