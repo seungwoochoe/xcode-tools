@@ -27,9 +27,20 @@ JSON
     'simctl erase '*|'simctl boot '*|'simctl shutdown '*)
         echo "$2 $3" >> "$SIMULATOR_TMP/events"
         [[ "$2" != "${FAIL_AT:-}" ]] ;;
-    'simctl spawn A launchctl list') printf '%s\tcom.apple.SpringBoard\n' "$SPRINGBOARD_JOB" ;;
+    'simctl spawn A launchctl list')
+        printf '%s\tcom.apple.SpringBoard\n' "$SPRINGBOARD_JOB"
+        printf '%s\t0\tUIKitApplication:org.test.Paywall.xctrunner[dead][rb-legacy]\n' "${RUNNER_PID:--}" ;;
     *) exit 1 ;;
 esac
+MOCK
+cat > "$SIMULATOR_TMP/bin/lsof" <<'MOCK'
+#!/bin/bash
+[[ "$*" == *Xcode* ]] || exit 1
+if [[ "${LAUNCHER:-}" == xcodebuild && "$*" != *xcodebuild* ]]; then exit 1; fi
+# An old device log can stay open while another result bundle is active.
+echo "n/Results/Old.xcresult/Staging/1_Test/Diagnostics/iPhone_A/testmanagerd.log"
+echo "n/Results/Live.xcresult/Staging/1_Test/Diagnostics/App Tests/scheduling.log"
+echo "n/Results/Live.xcresult/Staging/1_Test/Diagnostics/iPhone_${LIVE_DEVICE:-B}/testmanagerd.log"
 MOCK
 cat > "$SIMULATOR_TMP/bin/ps" <<'MOCK'
 #!/bin/bash
@@ -125,5 +136,27 @@ done <<'TABLE'
 -only-testing:Checkout|-only-testing:Checkout|build|erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 1
 -only-testing:Checkout|-only-testing:Unit|cancel|erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 143
 -only-testing:Checkout|-only-testing:Unit|boot|erase D;boot D;exit 1
+TABLE
+
+# Launcher | live device | UI runner PID on A | incoming target | actions
+while IFS='|' read -r launcher device pid target expected; do
+    : > "$SIMULATOR_TMP/events"
+    (
+        cd "$SIMULATOR_TMP/other" || exit 1
+        export HOME="$SIMULATOR_TMP" TMPDIR="$SIMULATOR_TMP" PATH="$SIMULATOR_TMP/bin:$PATH"
+        export LAUNCHER="$launcher" LIVE_DEVICE="$device" RUNNER_PID="$pid"
+        "$ROOT_DIR/xcode-test" Second -destination 'platform=iOS Simulator,id=A' -- "-only-testing:$target"
+        echo "exit $?" >> "$SIMULATOR_TMP/events"
+    ) >"$SIMULATOR_TMP/incoming.log" 2>&1
+    run_test "$target with $launcher on $device and runner PID $pid" \
+        "$(paste -sd ';' "$SIMULATOR_TMP/events")" "$expected"
+done <<'TABLE'
+Xcode|A|-|Unit|erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 0
+Xcode|A|-|Checkout|erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 0
+Xcode|B|-|Checkout|platform=iOS Simulator,id=A;exit 0
+Xcode|B|123|Unit|erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 0
+xcodebuild|A|-|Unit|platform=iOS Simulator,id=A;exit 0
+xcodebuild|A|-|Checkout|erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 0
+Xcode|D|123|Unit|exit 1
 TABLE
 rm -rf "$SIMULATOR_TMP"

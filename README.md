@@ -45,11 +45,19 @@ If either run includes UI tests, the second run takes a spare. The check
 uses the scheme, test plan, `-only-testing`, and `-skip-testing`. If the
 project has UI tests and the selection is unclear, the run gets exclusive use.
 
+Before starting, `xcode-test` checks for live UI runners and active Xcode
+test sessions on the requested device. It treats a direct Xcode session
+as exclusive because its full test selection is unknown. For an incoming
+UI run it also checks for active `xcodebuild` test sessions.
+
+This check uses `simctl` and `lsof`. A test started outside `xcode-test`
+can still overlap if Xcode is building and has yet to open a session for
+the device, or if the test starts after the check.
+
 **Numbered spares are disposable.** `xcode-test` erases and boots a shut-down
 device named `Spare <model> <number>` with the same hardware type and runtime,
 prints its name and UDID, and shuts it down on exit. If none is free, the
-second run stops. Runs started directly in Xcode or with `xcodebuild` do
-not participate in these reservations.
+second run stops.
 
 Tests that use UIKit hang while the simulator's SpringBoard is down, so
 `xcode-test` stops a run once SpringBoard on the chosen simulator has been

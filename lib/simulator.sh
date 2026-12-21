@@ -38,6 +38,28 @@ lock_simulator() {
     ' "$2" <&9
 }
 
+# Xcode can keep testmanagerd.log open after the run. Match the device and
+# a live scheduler in the same result bundle. Xcode's selection is unknown.
+# Include xcodebuild for UI runs only, so two unit runs can share.
+simulator_testing() {
+    local udid="$1" mode="$2" clients=Xcode
+    [[ "$mode" == shared ]] || clients='/^(Xcode|xcodebuild$)/'
+    if lsof -nP -c "$clients" -Fn 2>/dev/null | awk -v id="$udid" '
+        match($0, /^n.*\.xcresult\/Staging\/[^\/]+\/Diagnostics\//) {
+            session = substr($0, 1, RLENGTH)
+            if ($0 ~ /\/scheduling\.log$/) active[session] = 1
+            if (index($0, "_" id "/testmanagerd.log")) device[session] = 1
+        }
+        END { for (s in device) if (s in active) exit 0; exit 1 }'; then
+        return 0
+    fi
+
+    # UI runners from any launcher appear in the device's launchd jobs.
+    xcrun simctl spawn "$udid" launchctl list 2>/dev/null | awk '
+        $1 ~ /^[0-9]+$/ && $3 ~ /\.xctrunner(\[|$)/ { busy = 1 }
+        END { exit !busy }'
+}
+
 # Match the runtime and hardware, including when the spare lacks the chip
 # suffix in the regular simulator name. Only numbered spares are disposable.
 simulator_spares() {
@@ -55,13 +77,18 @@ simulator_spares() {
 reserve_simulator() {
     local mode="$1" requested="${SIMULATOR%% *}" candidates udid name
     mkdir -p "$HOME/Library/Caches/xcode-test" || return 1
-    lock_simulator "$requested" "$mode" && return 0
-    [[ $? == 75 ]] || return 1
+    if lock_simulator "$requested" "$mode"; then
+        simulator_testing "$requested" "$mode" || return 0
+        exec 9>&-
+    elif [[ $? != 75 ]]; then
+        return 1
+    fi
 
     candidates=$(simulator_spares "$requested") || return 1
     while read -r udid name; do
         [[ -n "$udid" ]] || continue
         lock_simulator "$udid" exclusive || { [[ $? == 75 ]] && continue; return 1; }
+        simulator_testing "$udid" exclusive && continue
         xcrun simctl erase "$udid" 9>&- || continue
         xcrun simctl boot "$udid" 9>&- || continue
         SPARE_UDID="$udid"

@@ -24,8 +24,9 @@ Options:
 macOS UI tests take over the screen, so a run that includes them stops unless
 it has --host. XCODE_TEST_ON_THIS_SCREEN=1 runs them on this Mac.
 
-Concurrent iOS simulator runs use a matching numbered Spare if either includes
-UI tests. xcode-test erases, boots, and shuts down the spare.
+Use -destination for iOS simulators. If Xcode is already testing there or
+either overlapping xcode-test run includes UI tests, xcode-test erases,
+boots, and uses a matching numbered Spare, then shuts it down.
 
 Examples:
   xcode-test MyMacApp
