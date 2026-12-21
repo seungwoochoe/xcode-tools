@@ -11,7 +11,22 @@ cat > "$SIMULATOR_TMP/bin/xcrun" <<'MOCK'
 #!/bin/bash
 case "$*" in
     'simctl list devices available -j')
-        echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2":[{"name":"iPhone","udid":"A"},{"name":"Twin","udid":"B"},{"name":"Twin","udid":"C"}]}}' ;;
+        cat <<'JSON'
+{"devices":{
+    "com.apple.CoreSimulator.SimRuntime.iOS-26-0":[
+        {"name":"iPhone","udid":"EARLIER","deviceTypeIdentifier":"phone"},
+        {"name":"Spare iPhone 1","deviceTypeIdentifier":"phone","state":"Shutdown","udid":"OLD"}],
+    "com.apple.CoreSimulator.SimRuntime.iOS-27-2":[
+        {"name":"iPhone","udid":"A","deviceTypeIdentifier":"phone"},
+        {"name":"Twin","udid":"B"},{"name":"Twin","udid":"C"},
+        {"name":"Spare iPad 1","deviceTypeIdentifier":"pad","state":"Shutdown","udid":"PAD"},
+        {"name":"Spare iPhone 1","deviceTypeIdentifier":"phone","state":"Booted","udid":"BUSY"},
+        {"name":"Spare iPhone 2","deviceTypeIdentifier":"phone","state":"Shutdown","udid":"D"}]}}
+JSON
+        ;;
+    'simctl erase '*|'simctl boot '*|'simctl shutdown '*)
+        echo "$2 $3" >> "$SIMULATOR_TMP/events"
+        [[ "$2" != "${FAIL_AT:-}" ]] ;;
     'simctl spawn A launchctl list') printf '%s\tcom.apple.SpringBoard\n' "$SPRINGBOARD_JOB" ;;
     *) exit 1 ;;
 esac
@@ -24,6 +39,19 @@ MOCK
 cat > "$SIMULATOR_TMP/bin/xcodebuild" <<'MOCK'
 #!/bin/bash
 [[ "$*" == *hang* ]] && exec sleep 60
+if [[ "$3" == First ]]; then
+    # Start another checkout while this wrapper still owns the destination.
+    cd "$SIMULATOR_TMP/other" || exit 1
+    "$TEST_COMMAND" Second -destination 'platform=iOS Simulator,id=A' -- "$SECOND_FILTER" >"$SIMULATOR_TMP/second" 2>&1
+    echo "exit $?" >> "$SIMULATOR_TMP/events"
+elif [[ "$3" == Second ]]; then
+    echo "$5" >> "$SIMULATOR_TMP/events"
+    if [[ "${FAIL_AT:-}" == cancel ]]; then
+        kill -TERM "$PPID"
+        exit 1
+    fi
+    [[ "${FAIL_AT:-}" != build ]] || exit 65
+fi
 echo '** TEST SUCCEEDED **'
 MOCK
 chmod +x "$SIMULATOR_TMP"/bin/*
@@ -56,6 +84,7 @@ while IFS='|' read -r destination simulator; do
         "$(PATH="$SIMULATOR_TMP/bin:$PATH" destination_simulator "$destination")" "$simulator"
 done <<'TABLE'
 platform=iOS Simulator,name=iPhone|A iPhone
+platform=iOS Simulator, OS=26.0, name=iPhone|EARLIER iPhone
 platform=iOS Simulator,id=C|C Twin
 id=A|A iPhone
 platform=iOS Simulator,name=Twin|
@@ -63,9 +92,38 @@ platform=iOS,name=iPhone|
 platform=macOS|
 TABLE
 
-GUARD_RESULT=$(PATH="$SIMULATOR_TMP/bin:$PATH" SPRINGBOARD_JOB=$'-\t-5' SPRINGBOARD_DOWN_SECONDS=0 SPRINGBOARD_POLL_SECONDS=0 \
+GUARD_RESULT=$(HOME="$SIMULATOR_TMP" PATH="$SIMULATOR_TMP/bin:$PATH" SPRINGBOARD_JOB=$'-\t-5' SPRINGBOARD_DOWN_SECONDS=0 SPRINGBOARD_POLL_SECONDS=0 \
     "$ROOT_DIR/xcode-test" Demo --result-path "$SIMULATOR_TMP/r.xcresult" \
     -destination 'platform=iOS Simulator,name=iPhone' -- hang 2>&1)
 run_test "a hung run on a down SpringBoard fails" "$?" "1"
 run_test_contains "a stopped run names the simulator" "$GUARD_RESULT" "SpringBoard is down on iPhone (A)"
+
+for checkout in first other; do
+    mkdir -p "$SIMULATOR_TMP/$checkout/App.xcodeproj"
+    cat > "$SIMULATOR_TMP/$checkout/App.xcodeproj/project.pbxproj" <<'PBX'
+    isa = PBXNativeTarget;
+    name = Checkout;
+    productType = "com.apple.product-type.bundle.ui-testing";
+PBX
+done
+
+# First run | overlapping run | simulated failure | device operations and inner status
+while IFS='|' read -r first second fail expected; do
+    : > "$SIMULATOR_TMP/events"
+    (
+        cd "$SIMULATOR_TMP/first" || exit 1
+        export HOME="$SIMULATOR_TMP" TMPDIR="$SIMULATOR_TMP" PATH="$SIMULATOR_TMP/bin:$PATH"
+        export TEST_COMMAND="$ROOT_DIR/xcode-test" SECOND_FILTER="$second" FAIL_AT="$fail"
+        "$TEST_COMMAND" First -destination 'platform=iOS Simulator,name=iPhone' -- "$first"
+    ) >"$SIMULATOR_TMP/first.log" 2>&1
+    run_test "overlap $first then $second (failure: ${fail:-none})" \
+        "$(paste -sd ';' "$SIMULATOR_TMP/events")" "$expected"
+done <<'TABLE'
+-only-testing:Unit|-only-testing:Unit||platform=iOS Simulator,id=A;exit 0
+-only-testing:Unit|-only-testing:Checkout/Paywall||erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 0
+-only-testing:Checkout|-only-testing:Unit||erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 0
+-only-testing:Checkout|-only-testing:Checkout|build|erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 1
+-only-testing:Checkout|-only-testing:Unit|cancel|erase D;boot D;platform=iOS Simulator,id=D;shutdown D;exit 143
+-only-testing:Checkout|-only-testing:Unit|boot|erase D;boot D;exit 1
+TABLE
 rm -rf "$SIMULATOR_TMP"

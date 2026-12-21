@@ -24,6 +24,9 @@ Options:
 macOS UI tests take over the screen, so a run that includes them stops unless
 it has --host. XCODE_TEST_ON_THIS_SCREEN=1 runs them on this Mac.
 
+Concurrent iOS simulator runs use a matching numbered Spare if either includes
+UI tests. xcode-test erases, boots, and shuts down the spare.
+
 Examples:
   xcode-test MyMacApp
   xcode-test MyApp -destination "platform=iOS Simulator,name=iPhone 18 Pro"
@@ -77,26 +80,39 @@ if [[ -n "$HOST" ]]; then
     exit "$STATUS"
 fi
 
-SCREEN_TESTS=$(screen_ui_test_targets "$SCHEME" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} | paste -sd, - | sed 's/,/, /g')
-if [[ -n "$SCREEN_TESTS" ]]; then
+MODE=shared
+UI_TESTS=$(ui_test_targets "$SCHEME" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}) || MODE=exclusive
+[[ -z "$UI_TESTS" ]] || MODE=exclusive
+if [[ -n "$UI_TESTS" && -z "${XCODE_REMOTE_DESKTOP_SESSION:-}" && "${XCODE_TEST_ON_THIS_SCREEN:-}" != 1 &&
+      ( -z "${DEST_ARGS[1]:-}" || "${DEST_ARGS[1]}" == *platform=macOS* ) ]]; then
+    SCREEN_TESTS=$(paste -sd, - <<< "$UI_TESTS" | sed 's/,/, /g')
     echo "✗ Not run: $SCREEN_TESTS would take over this Mac's screen." >&2
     echo "Run them on another Mac with --host HOST, on a simulator with -destination, or leave them out with -- -skip-testing:<target>." >&2
     exit 1
 fi
 
 SIMULATOR=$(destination_simulator "${DEST_ARGS[1]:-}")
+if [[ -z "$SIMULATOR" && "${DEST_ARGS[1]:-}" == *"platform=iOS Simulator"* ]]; then
+    echo "✗ Not run: could not identify a unique simulator for ${DEST_ARGS[1]}. Check xcrun simctl list devices available and specify id=<udid>." >&2
+    exit 1
+fi
 if [[ -n "$SIMULATOR" ]]; then
-    WATCH_DIR=$(mktemp -d)
-    trap 'rm -rf "$WATCH_DIR"' EXIT
+    WATCH_DIR=$(mktemp -d) || exit 1
+    WATCHER="" SPARE_UDID="" XCODEBUILD_PID=""
+    trap release_simulator EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    reserve_simulator "$MODE" || exit 1
     XCODEBUILD_PID_FILE="$WATCH_DIR/pid"
-    watch_springboard "${SIMULATOR%% *}" "$XCODEBUILD_PID_FILE" "$WATCH_DIR/springboard-down" > /dev/null 2>&1 &
+    watch_springboard "${SIMULATOR%% *}" "$XCODEBUILD_PID_FILE" "$WATCH_DIR/springboard-down" 9>&- > /dev/null 2>&1 &
     WATCHER=$!
 fi
 
 run_xcodebuild test -scheme "$SCHEME" ${DEST_ARGS[@]+"${DEST_ARGS[@]}"} \
     -resultBundlePath "$RESULT_PATH" \
     ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
-[[ -z "$SIMULATOR" ]] || { kill "$WATCHER"; wait "$WATCHER"; } 2>/dev/null
+[[ -z "$SIMULATOR" ]] || stop_watcher
 
 if [[ "$XCODEBUILD_OUTPUT" == *"TEST SUCCEEDED"* ]]; then
     print_test_success "$RESULT_PATH" "$XCODEBUILD_OUTPUT"

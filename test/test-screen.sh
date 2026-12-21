@@ -11,7 +11,12 @@ cat > "$SCREEN_TMP/bin/xcodebuild" <<'MOCK'
 echo "xcodebuild $*" >> "$SCREEN_TMP/calls"
 echo "** TEST SUCCEEDED **"
 MOCK
-chmod +x "$SCREEN_TMP/bin/xcodebuild"
+cat > "$SCREEN_TMP/bin/xcrun" <<'MOCK'
+#!/bin/bash
+[[ "$*" == 'simctl list devices available -j' ]] || exit 1
+echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2":[{"name":"iPhone","udid":"A"}]}}'
+MOCK
+chmod +x "$SCREEN_TMP"/bin/*
 
 screen_target() {
     printf '\t\t%s /* %s */ = {\n\t\t\tisa = PBXNativeTarget;\n\t\t\tname = %s;\n\t\t\tproductType = "com.apple.product-type.bundle.%s";\n\t\t};\n' \
@@ -38,7 +43,7 @@ echo '{"testTargets":[{"target":{"name":"App UITests"}}]}' > "$SCREEN_TMP/App/Sc
 while IFS='|' read -r name environment scheme arguments runs; do
     rm -f "$SCREEN_TMP/calls"
     # shellcheck disable=SC2086  # The table's arguments are split on purpose.
-    SCREEN_RESULT=$(cd "$SCREEN_TMP/App" && eval "env $environment PATH=\"$SCREEN_TMP/bin:$PATH\" \
+    SCREEN_RESULT=$(cd "$SCREEN_TMP/App" && eval "env $environment HOME=\"$SCREEN_TMP\" PATH=\"$SCREEN_TMP/bin:$PATH\" \
         \"$ROOT_DIR/xcode-test\" $scheme --result-path \"$SCREEN_TMP/r.xcresult\" $arguments" 2>&1)
     [[ -f "$SCREEN_TMP/calls" ]] && ran=yes || ran=no
     run_test "$name" "$ran" "$runs"

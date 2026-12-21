@@ -68,9 +68,20 @@ run_xcodebuild() {
     local retries=0 max_retries=5 status
     while true; do
         [[ -n "${RESULT_PATH:-}" ]] && rm -rf "$RESULT_PATH"
-        # shellcheck disable=SC2016  # The inner shell expands these.
-        XCODEBUILD_OUTPUT=$(sh -c 'echo $$ > "$0"; exec xcodebuild "$@"' "${XCODEBUILD_PID_FILE:-/dev/null}" "$@" 2>&1)
-        status=$?
+        if [[ -n "${XCODEBUILD_PID_FILE:-}" ]]; then
+            # A trapped signal interrupts wait, unlike a command substitution.
+            # Keep the device locked until the test process has actually exited.
+            xcodebuild "$@" 9>&- >"$XCODEBUILD_PID_FILE.log" 2>&1 &
+            XCODEBUILD_PID=$!
+            echo "$XCODEBUILD_PID" > "$XCODEBUILD_PID_FILE"
+            wait "$XCODEBUILD_PID"
+            status=$?
+            XCODEBUILD_PID=""
+            XCODEBUILD_OUTPUT=$(cat "$XCODEBUILD_PID_FILE.log")
+        else
+            XCODEBUILD_OUTPUT=$(xcodebuild "$@" 2>&1)
+            status=$?
+        fi
         if [[ $status -eq 0 || $retries -ge $max_retries ||
               "$XCODEBUILD_OUTPUT" != *"database is locked"* ]]; then
             return $status
@@ -123,22 +134,20 @@ show_fallback_errors() {
     fi
 }
 
-# Print the UI-test targets that a run of this scheme would put on this Mac's
-# screen, one per line: nothing for a simulator destination, inside a
-# --host run, or when XCODE_TEST_ON_THIS_SCREEN=1 allows it. A scheme or test
-# plan that cannot be read counts as running none.
-# Usage: screen_ui_test_targets <scheme> [extra xcodebuild args...]
-screen_ui_test_targets() {
+# Print enabled UI-test targets, one per line. If the project contains UI
+# tests but the selection is unknown, return failure so simulators stay exclusive.
+# Usage: ui_test_targets <scheme> [extra xcodebuild args...]
+ui_test_targets() {
     local scheme="$1"
     shift
-    [[ -z "${XCODE_REMOTE_DESKTOP_SESSION:-}" && "${XCODE_TEST_ON_THIS_SCREEN:-}" != 1 ]] || return 0
-    [[ -z "${DEST_ARGS[1]:-}" || "${DEST_ARGS[1]}" == *platform=macOS* ]] || return 0
 
     local ui_targets
-    ui_targets=$(find . -maxdepth 3 -name project.pbxproj -path '*.xcodeproj/*' -exec awk '
+    ui_targets=$(find . -maxdepth 3 \( -name project.pbxproj -o -name project.xcproj \) -path '*.xcodeproj/*' -exec awk '
         /isa = PBXNativeTarget;/ { name = "" }
-        /^\t\t\tname = / { name = $0; sub(/^\t\t\tname = /, "", name); sub(/;$/, "", name); gsub(/"/, "", name) }
-        /productType = "com.apple.product-type.bundle.ui-testing";/ { print name }' {} + | sort -u)
+        /^[[:space:]]*name = / { name = $0; sub(/^[[:space:]]*name = /, "", name); sub(/;$/, "", name); gsub(/"/, "", name) }
+        /productType = "com.apple.product-type.bundle.ui-testing";/ { print name }
+        /"name": "/ { split($0, parts, "\""); name = parts[4] }
+        /"product-type": "bundle.ui-testing"/ { print name }' {} + | sort -u) || return 1
     [[ -n "$ui_targets" ]] || return 0
 
     local argument selected="" skipped="" plan_name="" expect_plan=""
@@ -158,25 +167,26 @@ screen_ui_test_targets() {
 
     if [[ -z "$selected" ]]; then
         local scheme_file plan_file=""
-        scheme_file=$(find . -maxdepth 5 -name "$scheme.xcscheme" -path '*xcschemes/*' | head -1)
-        [[ -n "$scheme_file" ]] || return 0
         if [[ -z "$plan_name" ]]; then
+            scheme_file=$(find . -maxdepth 5 -name "$scheme.xcscheme" -path '*xcschemes/*' | head -1)
+            [[ -n "$scheme_file" ]] || return 1
             plan_name=$(awk '
                 /<TestPlanReference/ { reference = "" }
-                /reference = "container:/ { reference = $0; sub(/.*container:/, "", reference); sub(/".*/, "", reference) }
-                /default = "YES"/ && reference != "" { print reference; exit }' "$scheme_file")
+                /reference *= *"container:/ { reference = $0; sub(/.*container:/, "", reference); sub(/".*/, "", reference) }
+                /default *= *"YES"/ && reference != "" { print reference; exit }' "$scheme_file")
             plan_name="${plan_name%.xctestplan}"
         fi
         if [[ -n "$plan_name" ]]; then
             plan_file=$(find . -maxdepth 4 -path "*/${plan_name}.xctestplan" | head -1)
-            [[ -n "$plan_file" ]] || return 0
-            selected=$(jq -r '.testTargets[]? | select(.enabled != false) | .target.name' "$plan_file" 2>/dev/null)
+            [[ -n "$plan_file" ]] || return 1
+            selected=$(jq -r '.testTargets[] | select(.enabled != false) | .target.name' "$plan_file" 2>/dev/null) || return 1
         else
             selected=$(awk '
                 /<TestableReference/ { inside = 1; skip = 0 }
-                inside && /skipped = "YES"/ { skip = 1 }
-                inside && /BlueprintName = "/ { name = $0; sub(/.*BlueprintName = "/, "", name); sub(/".*/, "", name); if (!skip) print name }
+                inside && /skipped *= *"YES"/ { skip = 1 }
+                inside && /BlueprintName *= *"/ { name = $0; sub(/.*BlueprintName *= *"/, "", name); sub(/".*/, "", name); if (!skip) print name }
                 /<\/TestableReference>/ { inside = 0 }' "$scheme_file")
+            [[ -n "$selected" ]] || return 1
         fi
     fi
 

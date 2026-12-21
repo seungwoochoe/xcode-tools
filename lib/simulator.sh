@@ -10,13 +10,91 @@ SPRINGBOARD_DOWN_SECONDS="${SPRINGBOARD_DOWN_SECONDS:-60}"
 # or a device, or when the name fits several simulators.
 # Usage: destination_simulator "$DESTINATION"
 destination_simulator() {
-    [[ "$1" =~ (^|,)(id|name)=([^,]+) ]] || return 0
-    [[ "$1" != *platform=* || "$1" == *"platform=iOS Simulator"* ]] || return 0
+    local destination="${1//, /,}"
+    [[ "$destination" != *platform=* || "$destination" == *"platform=iOS Simulator"* ]] || return 0
+    [[ "$destination" =~ (^|,)(id|name)=([^,]+) ]] || return 0
     xcrun simctl list devices available -j 2>/dev/null |
-        jq -r --arg key "${BASH_REMATCH[2]}" --arg value "${BASH_REMATCH[3]}" '
-            [.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) | .value[] |
-             select((if $key == "id" then .udid else .name end) == $value)] |
+        jq -r --arg key "${BASH_REMATCH[2]}" --arg value "${BASH_REMATCH[3]}" --arg dest "$destination" '
+            ($dest | split(",") | map(select(startswith("OS=")) | .[3:]) | first) as $os |
+            [.devices | to_entries[] |
+             (.key | capture("SimRuntime.iOS-(?<os>[0-9]+(-[0-9]+)*)").os) as $runtime |
+             select($os == null or $os == "latest" or $runtime == ($os | gsub("\\."; "-"))) |
+             .value[] | select(if $key == "id" then (.udid | ascii_upcase) == ($value | ascii_upcase)
+                               else .name == $value end) |
+             .version = ($runtime | split("-") | map(tonumber))] |
+            group_by(.version) | last |
             if length == 1 then "\(.[0].udid) \(.[0].name)" else empty end'
+}
+
+# Lock the open file description inherited from this shell. macOS has no
+# flock command. FD 9 stays open here, not in the watcher or build services.
+# Never unlink a lock file: another caller may already have opened it.
+lock_simulator() {
+    exec 9>>"$HOME/Library/Caches/xcode-test/$1.lock" || return 1
+    # shellcheck disable=SC2016
+    perl -MFcntl=:flock -e '
+        flock(STDIN, ($ARGV[0] eq "shared" ? LOCK_SH : LOCK_EX) | LOCK_NB)
+            or exit($!{EWOULDBLOCK} ? 75 : 1)
+    ' "$2" <&9
+}
+
+# Match the runtime and hardware, including when the spare lacks the chip
+# suffix in the regular simulator name. Only numbered spares are disposable.
+simulator_spares() {
+    xcrun simctl list devices available -j | jq -r --arg id "$1" '
+        .devices[] as $devices |
+        ($devices[] | select(.udid == $id and .deviceTypeIdentifier != null)) as $requested |
+        $devices[] | select(.state == "Shutdown" and .udid != $id and
+            .deviceTypeIdentifier == $requested.deviceTypeIdentifier and
+            (.name | test("^Spare .+ [1-9][0-9]*$"))) |
+        "\(.udid) \(.name)"'
+}
+
+# Reserve the requested device, or exclusively own a spare until cleanup.
+# Run in the main shell so the lock and the chosen destination survive.
+reserve_simulator() {
+    local mode="$1" requested="${SIMULATOR%% *}" candidates udid name
+    mkdir -p "$HOME/Library/Caches/xcode-test" || return 1
+    lock_simulator "$requested" "$mode" && return 0
+    [[ $? == 75 ]] || return 1
+
+    candidates=$(simulator_spares "$requested") || return 1
+    while read -r udid name; do
+        [[ -n "$udid" ]] || continue
+        lock_simulator "$udid" exclusive || { [[ $? == 75 ]] && continue; return 1; }
+        xcrun simctl erase "$udid" 9>&- || continue
+        xcrun simctl boot "$udid" 9>&- || continue
+        SPARE_UDID="$udid"
+        echo "Simulator ${SIMULATOR#* } is in use. Running on $name ($udid)." >&2
+        SIMULATOR="$udid $name"
+        # shellcheck disable=SC2034  # xcode-test passes the updated destination to xcodebuild.
+        DEST_ARGS=(-destination "platform=iOS Simulator,id=$udid")
+        return 0
+    done <<< "$candidates"
+    echo "✗ Not run: ${SIMULATOR#* } is in use and no matching spare simulator is free." >&2
+    return 1
+}
+
+stop_watcher() {
+    if [[ -n "${WATCHER:-}" ]]; then
+        kill "$WATCHER" 2>/dev/null
+        wait "$WATCHER" 2>/dev/null
+        WATCHER=""
+    fi
+}
+
+# shellcheck disable=SC2329  # Invoked by xcode-test's EXIT trap.
+release_simulator() {
+    trap '' INT TERM HUP
+    stop_watcher
+    if [[ -n "${XCODEBUILD_PID:-}" ]]; then
+        kill "$XCODEBUILD_PID" 2>/dev/null
+        wait "$XCODEBUILD_PID" 2>/dev/null
+    fi
+    if [[ -n "${SPARE_UDID:-}" ]]; then
+        xcrun simctl shutdown "$SPARE_UDID" 9>&- || echo "Could not shut down spare $SPARE_UDID" >&2
+    fi
+    rm -rf "$WATCH_DIR"
 }
 
 # Succeed while SpringBoard is suspended, or keeps crashing: its last run failed

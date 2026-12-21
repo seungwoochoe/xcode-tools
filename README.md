@@ -26,14 +26,6 @@ xcode-test MyMacApp --host air -- -only-testing:MyMacAppUITests
 xcode-remote air --pull Screenshots -- ./capture.sh
 ```
 
-Without `-destination`, `xcodebuild` picks the destination; pass one for
-simulator runs.
-
-Tests that use UIKit hang while the simulator's SpringBoard is down, so
-`xcode-test` stops a run once SpringBoard on the destination has been crashing
-or suspended for a minute. It watches the simulator `-destination` names, not
-the clones Xcode makes for parallel testing.
-
 Each command's `--help` lists its options. `xcode-test` replaces the result
 bundle at its path (default `$TMPDIR/<scheme>Test.xcresult`) on each run.
 
@@ -44,6 +36,25 @@ limited to five messages, with long messages shortened; inspect the bundle for
 complete diagnostics. If result metadata cannot be read, the output says so and
 falls back to console warnings. A passing test suite can still report a coverage
 collection failure.
+
+## iOS simulators
+
+Pass `-destination` with a simulator name or UDID. Concurrent `xcode-test`
+runs under the same macOS account can share that simulator for unit tests.
+If either run includes UI tests, the second run takes a spare. The check
+uses the scheme, test plan, `-only-testing`, and `-skip-testing`. If the
+project has UI tests and the selection is unclear, the run gets exclusive use.
+
+**Numbered spares are disposable.** `xcode-test` erases and boots a shut-down
+device named `Spare <model> <number>` with the same hardware type and runtime,
+prints its name and UDID, and shuts it down on exit. If none is free, the
+second run stops. Runs started directly in Xcode or with `xcodebuild` do
+not participate in these reservations.
+
+Tests that use UIKit hang while the simulator's SpringBoard is down, so
+`xcode-test` stops a run once SpringBoard on the chosen simulator has been
+crashing or suspended for a minute. Xcode's parallel test clones are outside
+the scope of this check.
 
 ## Running on another Mac
 
