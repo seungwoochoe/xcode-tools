@@ -12,6 +12,12 @@ extract_test_failures() {
     ' || true
 }
 
+# Print the number of tests in a result bundle; empty when it is unreadable.
+# Usage: total_test_count "$RESULT_PATH"
+total_test_count() {
+    xcrun xcresulttool get test-results summary --path "$1" 2>/dev/null | jq -r '.totalTestCount // empty' 2>/dev/null || true
+}
+
 # Print a bounded success report; keep complete diagnostics in the result bundle.
 # Usage: print_test_success "$RESULT_PATH" "$TEST_OUTPUT"
 print_test_success() {

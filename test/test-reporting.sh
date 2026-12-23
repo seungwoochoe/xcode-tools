@@ -85,6 +85,11 @@ run_test "lock retry reruns xcodebuild once" "$(cat "$REPORT_TMP/calls")" "2"
 run_test_contains "lock retry uses count report" "$REPORT_RESULT" 'Tests passed (4 total, 4 passed'
 run_test_contains "lock retry includes warnings" "$REPORT_RESULT" 'Retry warning'
 
+REPORT_SUMMARY='{"totalTestCount":0,"passedTests":0,"failedTests":0,"skippedTests":0}'
+run_report
+run_test "a run without tests exits nonzero" "$REPORT_STATUS" "1"
+run_test_contains "a run without tests says so" "$REPORT_RESULT" 'No tests ran'
+
 run_report fail
 run_test "unexplained failure exits nonzero" "$REPORT_STATUS" "1"
 run_test "unexplained failure does not rerun tests" "$(cat "$REPORT_TMP/calls")" "1"

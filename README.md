@@ -33,7 +33,7 @@ A successful test run prints its test counts, up to five deduplicated build and
 runtime warnings, long ones shortened, and the path of the result bundle, which
 has the complete diagnostics. Counts follow `xcresulttool`'s test summary;
 parameterized executions can outnumber the reported tests. A passing run can
-still warn that coverage collection failed.
+still warn that coverage collection failed. A run in which no test ran fails.
 
 ## iOS simulators
 
